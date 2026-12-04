@@ -1,11 +1,19 @@
 # Changelog
 
-## v3.17.0
+## v3.17.0 (unreleased)
 
 - Enforce key resources and exclusions for KMS key creation and status checks,
   including the legacy admin actions. Compare KMS key identifiers literally.
 - Reject invalid key resources in new KMS admin policies. Existing policies
-  can still be loaded. SILO must pass the effective key to the evaluator.
+  can still be loaded. Before upgrading, give existing grants for named KMS
+  actions resources that match the intended KMS keys. SILO must pass the
+  effective key to the evaluator.
+- Match IAM bucket patterns against the bucket name in both Resource and
+  NotResource. Preserve object scope, sensitive bucket write restrictions,
+  and the historical matcher when MINIO_API_LEGACY_BUCKET_RESOURCE_MATCH is on.
+- Compare SSE-KMS upload conditions using the key name selected by SILO.
+- Update minio-go to e5ff8843d678 for Core object and part upload length
+  checks, and the LDAP client to 596b9ca7dc3e for filter and DN parsing fixes.
 
 ## v3.16.1 — 2026-11-12
 
