@@ -7,18 +7,18 @@ collection of common packages used in MinIO projects. It exists so the
 community MinIO fork has somewhere to take fixes that upstream, now driven by a
 closed product, will not carry.
 
-Version: **v3.16.1**. See [GitHub releases](https://github.com/pgsty/silo-pkg/releases) for publication status.
-This maintenance and policy-hardening release requires **Go 1.27.4**, rejects
-non-object JSON inputs, trailing tokens, and unknown fields in strict IAM and
-bucket policy parsers, and updates x/sys, x/term, x/text, x/oauth2, gRPC,
-grpc-gateway, and go-humanize dependencies while retaining the verified crypto,
-minio-go, and NetBSD portability selections.
-This source-only module has no binary or image; Server, Console, and mcli must
-adopt v3.16.1 and rebuild independently. Their existing releases are not changed
-by this library release.
-Read the [changelog](CHANGELOG.md) and [component version matrix](https://silo.pgsty.com/compatibility/versions/)
-before adopting the password-authorization changes introduced in v3.14.0.
-The matrix tracks which matching Server and Console releases include them.
+**v3.17.0** requires **Go 1.27.4**. The policy evaluator checks KMS key
+creation and status against the selected key. Servers adopting this release
+must pass that key to the evaluator. Before upgrading, review grants for these
+operations and use resources that match the intended keys, such as
+`arn:minio:kms:::team-a`.
+
+Bucket-level IAM policies match `Resource` and `NotResource` against the bucket
+name. SSE-KMS upload conditions compare the key name used for encryption.
+[Changelog](CHANGELOG.md) · [GitHub releases](https://github.com/pgsty/silo-pkg/releases)
+
+SILO Server, Console and mcli adopt this source-only Go module in their own
+releases. [Component version matrix](https://silo.pgsty.com/compatibility/versions/)
 
 ## Using it
 
@@ -26,7 +26,7 @@ Import it directly. This repository declares `module github.com/pgsty/silo-pkg/v
 so a consumer requires it by name and needs no `replace` directive:
 
 ```go
-require github.com/pgsty/silo-pkg/v3 v3.16.1
+require github.com/pgsty/silo-pkg/v3 v3.17.0
 ```
 
 ```go

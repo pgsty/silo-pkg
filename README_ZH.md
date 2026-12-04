@@ -6,16 +6,18 @@ Pigsty 维护的 [minio/pkg](https://github.com/minio/pkg) 分支，为 SILO Ser
 
 ## 当前版本
 
-**v3.16.1** 要求 **Go 1.27.4**，在严格 IAM 与桶策略解析中拒绝非对象 JSON 输入、尾部多余 token 及未知字段，防止拼写错误静默退化为空策略或丢失语句条件，并更新 x/sys、x/term、x/text、x/oauth2、gRPC、grpc-gateway 与 go-humanize 依赖，同时保留已验证的加密、minio-go 与 NetBSD 兼容选择。发布状态见 [GitHub Releases](https://github.com/pgsty/silo-pkg/releases)。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+**v3.17.0** 要求 **Go 1.27.4**。策略引擎按目标密钥评估 KMS 密钥创建和状态查询权限。接入本版本的服务端需传入实际选用的密钥。升级前请核对这些操作的授权，使用与目标密钥匹配的 KMS 资源，例如 `arn:minio:kms:::team-a`。
 
-本模块仅发布源码，没有独立二进制或镜像。Server、Console 与 mcli 需分别采用 v3.16.1 并重新构建；本次库发布不会更新这些组件的既有发布制品。组件的独立发布状态见[版本矩阵](https://silo.pgsty.com/zh/compatibility/versions/)。
+桶级 IAM 策略按桶名匹配 `Resource` 和 `NotResource`。SSE-KMS 上传条件按加密实际使用的密钥名比较。[变更记录](CHANGELOG.md) · [GitHub Releases](https://github.com/pgsty/silo-pkg/releases)
+
+本 Go 模块仅发布源码。SILO Server、Console 与 mcli 在各自的发行版中引入新版本。[组件版本矩阵](https://silo.pgsty.com/zh/compatibility/versions/)
 
 ## 使用方法
 
 直接声明模块，无需 `replace`：
 
 ```go
-require github.com/pgsty/silo-pkg/v3 v3.16.1
+require github.com/pgsty/silo-pkg/v3 v3.17.0
 ```
 
 ```go

@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.17.0 (unreleased)
+## v3.17.0 — 2026-12-04
 
 - Enforce key resources and exclusions for KMS key creation and status checks,
   including the legacy admin actions. Compare KMS key identifiers literally.
@@ -14,6 +14,8 @@
 - Compare SSE-KMS upload conditions using the key name selected by SILO.
 - Update minio-go to e5ff8843d678 for Core object and part upload length
   checks, and the LDAP client to 596b9ca7dc3e for filter and DN parsing fixes.
+- Update the etcd client to v3.7.4, x/crypto to v0.59.0 and x/net to v0.63.0.
+  The minimum supported Go version is 1.27.4.
 
 ## v3.16.1 — 2026-11-12
 
