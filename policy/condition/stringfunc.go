@@ -49,9 +49,24 @@ type stringFunc struct {
 	negate     bool
 }
 
+// The SSE-KMS parser removes one literal prefix. The remaining name may
+// itself contain colons, including another prefix or one in different case.
+func kmsKeyName(id string) string {
+	return strings.TrimPrefix(id, "arn:aws:kms:")
+}
+
 func (f stringFunc) eval(values map[string][]string) bool {
 	rvalues := set.CreateStringSet(getValuesByKey(values, f.k)...)
 	fvalues := f.values.ApplyFunc(substitute(values))
+	if f.k.Is(S3XAmzServerSideEncryptionAwsKmsKeyID) {
+		rvalues = rvalues.ApplyFunc(kmsKeyName)
+		if f.ignoreCase {
+			// IgnoreCase accepts a mixed-case policy prefix as well as its
+			// literal spelling. Request IDs always follow the SSE parser.
+			fvalues = fvalues.Union(fvalues.ApplyFunc(strings.ToLower))
+		}
+		fvalues = fvalues.ApplyFunc(kmsKeyName)
+	}
 	if f.ignoreCase {
 		rvalues = rvalues.ApplyFunc(strings.ToLower)
 		fvalues = fvalues.ApplyFunc(strings.ToLower)
@@ -133,7 +148,14 @@ type stringLikeFunc struct {
 func (f stringLikeFunc) eval(values map[string][]string) bool {
 	rvalues := getValuesByKey(values, f.k)
 	fvalues := f.values.ApplyFunc(substitute(values))
+	kmsKeyID := f.k.Is(S3XAmzServerSideEncryptionAwsKmsKeyID)
+	if kmsKeyID {
+		fvalues = fvalues.ApplyFunc(kmsKeyName)
+	}
 	for _, v := range rvalues {
+		if kmsKeyID {
+			v = kmsKeyName(v)
+		}
 		matched := !fvalues.FuncMatch(wildcard.Match, v).IsEmpty()
 		if f.n.qualifier == forAllValues {
 			if !matched {

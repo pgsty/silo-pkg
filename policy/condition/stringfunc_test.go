@@ -18,7 +18,9 @@
 package condition
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -841,5 +843,66 @@ func TestNewStringFuncError(t *testing.T) {
 
 	if _, err := newStringLikeFunc(S3XAmzCopySource.ToKey(), NewValueSet(NewStringValue("mybucket")), ""); err == nil {
 		t.Errorf("error expected")
+	}
+}
+
+func TestSSEKMSKeyIDConditions(t *testing.T) {
+	const (
+		bare    = "reports-Q1"
+		arn     = "arn:aws:kms:" + bare
+		literal = "ARN:AWS:KMS:" + bare
+	)
+	kmsKey := S3XAmzServerSideEncryptionAwsKmsKeyID
+	for _, tc := range []struct {
+		name     string
+		operator string
+		key      KeyName
+		policy   string
+		request  []string
+		want     bool
+	}{
+		{"bare policy", stringEquals, kmsKey, bare, []string{arn}, true},
+		{"ARN policy", stringEquals, kmsKey, arn, []string{bare}, true},
+		{"different key", stringEquals, kmsKey, arn, []string{"reports-Q2"}, false},
+		{"case-sensitive name", stringEquals, kmsKey, arn, []string{"reports-q1"}, false},
+		{"qualified key", stringEquals, kmsKey, "arn:aws:kms:region-a:account:key/id", []string{"region-b:account:key/id"}, false},
+		{"negated match", stringNotEquals, kmsKey, bare, []string{arn}, false},
+		{"negated mismatch", stringNotEquals, kmsKey, bare, []string{"reports-Q2"}, true},
+		{"ignore key case", stringEqualsIgnoreCase, kmsKey, "reports-q1", []string{arn}, true},
+		{"case-insensitive policy prefix", stringEqualsIgnoreCase, kmsKey, literal, []string{bare}, true},
+		{"literal policy spelling", stringEqualsIgnoreCase, kmsKey, literal, []string{literal}, true},
+		{"literal request prefix", stringEqualsIgnoreCase, kmsKey, arn, []string{literal}, false},
+		{"one request prefix", stringEqualsIgnoreCase, kmsKey, bare, []string{"arn:aws:kms:" + arn}, false},
+		{"negated literal prefix", stringNotEqualsIgnoreCase, kmsKey, arn, []string{literal}, true},
+		{"ARN pattern", stringLike, kmsKey, "arn:aws:kms:reports-??", []string{bare}, true},
+		{"bare pattern", stringLike, kmsKey, "reports-*", []string{arn}, true},
+		{"partial prefix", stringLike, kmsKey, "arn:*", []string{arn}, false},
+		{"negated pattern", stringNotLike, kmsKey, "arn:aws:kms:*Q1", []string{bare}, false},
+		{"binary key name", binaryEquals, kmsKey, base64.StdEncoding.EncodeToString([]byte(arn)), []string{bare}, true},
+		{"substitution", stringEquals, kmsKey, "arn:aws:kms:${aws:username}", []string{bare}, true},
+		{"all names match", "ForAllValues:StringLike", kmsKey, "reports-*", []string{bare, arn}, true},
+		{"all names required", "ForAllValues:StringEquals", kmsKey, bare, []string{arn, "reports-Q2"}, false},
+		{"any matching name", "ForAnyValue:StringEquals", kmsKey, bare, []string{"reports-Q2", arn}, true},
+		{"absent key", stringEquals, kmsKey, bare, nil, false},
+		{"other condition key", stringEquals, S3Prefix, bare, []string{arn}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal(map[string]map[KeyName][]string{tc.operator: {tc.key: {tc.policy}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var functions Functions
+			if err := json.Unmarshal(data, &functions); err != nil {
+				t.Fatal(err)
+			}
+			values := map[string][]string{"username": {bare}, tc.key.Name(): tc.request}
+			if got := functions.Evaluate(values); got != tc.want {
+				t.Errorf("%s %q on %q = %t, want %t", tc.operator, tc.policy, tc.request, got, tc.want)
+			}
+			after, err := json.Marshal(functions)
+			if err != nil || !bytes.Equal(after, data) {
+				t.Errorf("policy round trip = %s, %v; want %s", after, err, data)
+			}
+		})
 	}
 }
