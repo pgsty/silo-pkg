@@ -226,10 +226,10 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 
 		if !ignoreResourceMatch {
 			name := resource.String()
-			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect == Allow) {
+			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect, false) {
 				return false
 			}
-			if len(statement.NotResources) > 0 && statement.NotResources.matchIAMResource(name, args, false) {
+			if len(statement.NotResources) > 0 && statement.NotResources.matchIAMResource(name, args, statement.Effect, true) {
 				return false
 			}
 		}
@@ -240,12 +240,11 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 	return statement.Effect.IsAllowed(check())
 }
 
-// matchIAMResource also checks the bare name for bucket resources. Only a
-// protected Allow grant must match both spellings. This preserves SILO's
-// restriction on sensitive writes, including its historical wildcard boundary.
-func (resources ResourceSet) matchIAMResource(name string, args *Args, allowGrant bool) bool {
+// matchIAMResource accounts for bucket patterns while preserving the legacy
+// matcher and SILO's existing authorization boundary on sensitive writes.
+func (resources ResourceSet) matchIAMResource(name string, args *Args, effect Effect, exclusion bool) bool {
 	matched := resources.Match(name, args.ConditionValues)
-	if args.ObjectName != "" || args.BucketName == "" {
+	if args.ObjectName != "" || args.BucketName == "" || legacyBucketResourceMatch.Load() {
 		return matched
 	}
 
@@ -256,8 +255,14 @@ func (resources ResourceSet) matchIAMResource(name string, args *Args, allowGran
 	if !bucketAdmin && (!s3 || object) {
 		return matched
 	}
-	if allowGrant && isSensitiveBucketMutation(args.Action) && !legacyBucketResourceMatch.Load() {
-		return matched && resources.Match(args.BucketName, args.ConditionValues)
+	if isSensitiveBucketMutation(args.Action) {
+		// A new match must never create a grant or widen an exception to a Deny.
+		if effect == Deny && exclusion {
+			return matched
+		}
+		if effect == Allow && !exclusion {
+			return matched && resources.Match(args.BucketName, args.ConditionValues)
+		}
 	}
 	return matched || resources.Match(args.BucketName, args.ConditionValues)
 }
