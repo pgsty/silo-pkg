@@ -411,8 +411,8 @@ var SupportedAdminActions = map[AdminAction]struct{}{
 // AdminActionsWithResource enumerates admin actions that operate on
 // a specific bucket resource. When a policy statement contains one of
 // these actions *and* specifies a Resource, the resource is enforced
-// against the target bucket. All other admin actions are resource-less;
-// any Resource specified in the statement is ignored for them.
+// against the target bucket. KMS key creation and status use key resources
+// handled separately in Statement.IsAllowedPtr.
 var AdminActionsWithResource = map[AdminAction]struct{}{
 	SetBucketQuotaAdminAction:  {},
 	GetBucketQuotaAdminAction:  {},

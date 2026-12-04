@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.17.0
+
+- Enforce key resources and exclusions for KMS key creation and status checks,
+  including the legacy admin actions. Compare KMS key identifiers literally.
+- Reject invalid key resources in new KMS admin policies. Existing policies
+  can still be loaded. SILO must pass the effective key to the evaluator.
+
 ## v3.16.1 — 2026-11-12
 
 - Reject non-object JSON inputs, trailing tokens, and unknown top-level,

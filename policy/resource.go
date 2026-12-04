@@ -152,10 +152,14 @@ func (r Resource) MatchResource(resource string) bool {
 
 // Match - matches object name with resource pattern, including specific conditionals.
 func (r Resource) Match(resource string, conditionValues map[string][]string) bool {
+	return r.match(resource, path.Clean(resource), conditionValues)
+}
+
+func (r Resource) match(resource, exact string, conditionValues map[string][]string) bool {
 	// Happy path, with no replacements
 	idx := strings.IndexByte(r.Pattern, '$')
 	if idx < 0 {
-		if cp := path.Clean(resource); cp != "." && cp == r.Pattern {
+		if exact != "." && exact == r.Pattern {
 			return true
 		}
 		return wildcard.Match(r.Pattern, resource)
@@ -199,7 +203,7 @@ func (r Resource) Match(resource string, conditionValues map[string][]string) bo
 		remain = remain[keyEnds+1:]
 	}
 	pattern := pat.String()
-	if cp := path.Clean(resource); cp != "." && cp == pattern {
+	if exact != "." && exact == pattern {
 		return true
 	}
 	return wildcard.Match(pattern, resource)

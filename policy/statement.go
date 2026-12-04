@@ -158,6 +158,20 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			return false
 		}
 
+		// Both KMS APIs pass the concrete key in BucketName. Match the
+		// requested operation even when the statement uses an action wildcard.
+		if args.BucketName != "" && args.ObjectName == "" {
+			switch args.Action {
+			case KMSCreateKeyAdminAction, KMSKeyStatusAdminAction, KMSCreateKeyAction, KMSKeyStatusAction, KMSListKeysAction:
+				key, values := args.BucketName, args.ConditionValues
+				if len(statement.Resources) > 0 && !statement.Resources.matchesKMSKey(key, values, statement.Effect == Deny) {
+					return false
+				}
+				return !statement.NotResources.matchesKMSKey(key, values, statement.Effect == Allow) &&
+					statement.Conditions.Evaluate(values)
+			}
+		}
+
 		resource := smallBufPool.Get().(*bytes.Buffer)
 		defer smallBufPool.Put(resource)
 		resource.Reset()
@@ -218,10 +232,8 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			}
 		}
 
-		// Admin actions that do not operate on a bucket resource
-		// skip resource matching entirely. For the small set of
-		// bucket-scoped admin actions (e.g. SetBucketQuota),
-		// resource matching is enforced when Resources are present.
+		// Named KMS requests were checked above. Of the remaining admin
+		// actions, only bucket-scoped actions use resource matching here.
 		ignoreResourceMatch := statement.isSTS() || (statement.isAdmin() && !statement.hasAdminResource())
 
 		if !ignoreResourceMatch {
@@ -563,14 +575,16 @@ func (statement Statement) isValidStrict() error {
 		return statement.validateAdmin(true)
 	}
 
+	if statement.isKMS() && len(statement.Resources) > 0 && len(statement.NotResources) > 0 {
+		return Errorf("Resource and NotResource cannot be specified in the same KMS statement")
+	}
+
 	// For non-admin types, delegate to the standard path which
 	// already enforces Resource/NotResource conflicts.
 	return statement.isValid()
 }
 
-// validateAdmin validates an admin statement. When strict is true,
-// Resource and NotResource in the same statement is rejected, and
-// Resources on bucket-scoped actions are validated as S3 ARNs.
+// validateAdmin checks admin actions and, on policy writes, their resource types.
 func (statement Statement) validateAdmin(strict bool) error {
 	if err := statement.Actions.ValidateAdmin(); err != nil {
 		return err
@@ -586,16 +600,19 @@ func (statement Statement) validateAdmin(strict bool) error {
 		if len(statement.Resources) > 0 && len(statement.NotResources) > 0 {
 			return Errorf("Resource and NotResource cannot be specified in the same admin statement")
 		}
-		if len(statement.Resources) > 0 && statement.hasAdminResource() {
-			if err := statement.Resources.ValidateS3(); err != nil {
-				return err
-			}
+		var validate func(ResourceSet) error
+		switch {
+		case statement.hasAdminResource():
+			validate = ResourceSet.ValidateS3
+		case statement.Actions.Match(KMSCreateKeyAdminAction), statement.Actions.Match(KMSKeyStatusAdminAction):
+			validate = ResourceSet.ValidateKMS
+		default:
+			return nil
 		}
-		if len(statement.NotResources) > 0 && statement.hasAdminResource() {
-			if err := statement.NotResources.ValidateS3(); err != nil {
-				return err
-			}
+		if err := validate(statement.Resources); err != nil {
+			return err
 		}
+		return validate(statement.NotResources)
 	}
 	return nil
 }

@@ -116,6 +116,24 @@ func (resourceSet ResourceSet) Match(resource string, conditionValues map[string
 	return false
 }
 
+// KMS names identify keys verbatim. Older admin policies may contain resources
+// that fail KMS validation on policy writes. Those entries cannot grant access
+// or exempt a key from an explicit denial.
+func (resourceSet ResourceSet) matchesKMSKey(key string, values map[string][]string, invalidMatches bool) bool {
+	for r := range resourceSet {
+		if !r.isKMS() || r.IsBareARN() || !r.IsValid() {
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if r.match(key, key, values) {
+			return true
+		}
+	}
+	return false
+}
+
 func (resourceSet ResourceSet) String() string {
 	resources := []string{}
 	for resource := range resourceSet {
