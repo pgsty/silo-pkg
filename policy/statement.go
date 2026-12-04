@@ -162,37 +162,12 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 		defer smallBufPool.Put(resource)
 		resource.Reset()
 		resource.WriteString(args.BucketName)
-		withheldBucketSlash := false
-		if args.ObjectName != "" {
-			if !strings.HasPrefix(args.ObjectName, "/") {
-				resource.WriteByte('/')
-			}
-			resource.WriteString(args.ObjectName)
-		} else if args.BucketName == "" {
-			// Preserve the "/" sentinel used by KMS two-phase authorization
-			// (empty bucket and empty object), which the isKMS() path below
-			// relies on.
+		// Bucket-level requests historically use "bucket/". Empty KMS
+		// requests use "/" for the first phase of authorization below.
+		if !strings.HasPrefix(args.ObjectName, "/") {
 			resource.WriteByte('/')
-		} else if legacyBucketResourceMatch.Load() ||
-			statement.Effect != Allow ||
-			!isSensitiveBucketMutation(args.Action) {
-			// Append the trailing slash so an object resource pattern such as
-			// "bucket/*" keeps matching this bucket-level request. This is the
-			// historical behavior and is retained for every case except an
-			// Allow statement being evaluated for one of the sensitive
-			// bucket-level writes, where honoring "bucket/*" as a bucket-level
-			// grant is a privilege-escalation vector. Deny statements keep the
-			// slash too, so no Deny is ever weakened.
-			resource.WriteByte('/')
-		} else {
-			// Bucket-level Allow request for a sensitive bucket-level write,
-			// with the legacy shim off: the resource stays the bare bucket
-			// name, so an object-only pattern ("bucket/*") no longer
-			// authorizes it; bare-bucket and "*" patterns still match. The
-			// omission applies to the Resources grant only — remember it so
-			// the NotResources check below can restore the historical form.
-			withheldBucketSlash = true
 		}
+		resource.WriteString(args.ObjectName)
 
 		if statement.isTable() && !TableAction(args.Action).IsValid() {
 			// When a tables policy statement (for example
@@ -249,42 +224,47 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 		// resource matching is enforced when Resources are present.
 		ignoreResourceMatch := statement.isSTS() || (statement.isAdmin() && !statement.hasAdminResource())
 
-		if !ignoreResourceMatch && len(statement.Resources) > 0 && !statement.Resources.Match(resource.String(), args.ConditionValues) {
-			return false
-		}
-
-		if withheldBucketSlash {
-			// Restore the historical "bucket/" form. It is needed twice below,
-			// and in both cases for the same reason: this hardening must only
-			// ever remove a grant, never create one.
-			resource.WriteByte('/')
-
-			// The bare bucket name is a different string, so a pattern can
-			// match it that did not match "bucket/" — a fixed-width wildcard
-			// such as "mybucke?" matches "mybucket" but not "mybucket/".
-			// Honoring the bare form alone would therefore ADD a grant the
-			// historical matcher refused. Requiring both forms makes the
-			// protected path an intersection with the historical decision, so
-			// it is monotone by construction rather than by argument.
-			if !ignoreResourceMatch && len(statement.Resources) > 0 && !statement.Resources.Match(resource.String(), args.ConditionValues) {
+		if !ignoreResourceMatch {
+			name := resource.String()
+			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect, false) {
 				return false
 			}
-
-			// NotResource is an exclusion: matching it against the bare bucket
-			// name would narrow the exclusion — and thereby broaden this Allow
-			// statement — for exactly the writes the hardening protects. The
-			// restored form below keeps every pre-existing
-			// "NotResource: bucket/*" exclusion at its full reach.
-		}
-
-		if !ignoreResourceMatch && len(statement.NotResources) > 0 && statement.NotResources.Match(resource.String(), args.ConditionValues) {
-			return false
+			if len(statement.NotResources) > 0 && statement.NotResources.matchIAMResource(name, args, statement.Effect, true) {
+				return false
+			}
 		}
 
 		return statement.Conditions.Evaluate(args.ConditionValues)
 	}
 
 	return statement.Effect.IsAllowed(check())
+}
+
+// matchIAMResource accounts for bucket patterns while preserving the legacy
+// matcher and SILO's existing authorization boundary on sensitive writes.
+func (resources ResourceSet) matchIAMResource(name string, args *Args, effect Effect, exclusion bool) bool {
+	matched := resources.Match(name, args.ConditionValues)
+	if args.ObjectName != "" || args.BucketName == "" || legacyBucketResourceMatch.Load() {
+		return matched
+	}
+
+	// Other APIs may carry their own resource (such as a KMS key) in BucketName.
+	_, s3 := SupportedActions[args.Action]
+	_, object := SupportedObjectActions[args.Action]
+	_, bucketAdmin := AdminActionsWithResource[AdminAction(args.Action)]
+	if !bucketAdmin && (!s3 || object) {
+		return matched
+	}
+	if isSensitiveBucketMutation(args.Action) {
+		// A new match must never create a grant or widen an exception to a Deny.
+		if effect == Deny && exclusion {
+			return matched
+		}
+		if effect == Allow && !exclusion {
+			return matched && resources.Match(args.BucketName, args.ConditionValues)
+		}
+	}
+	return matched || resources.Match(args.BucketName, args.ConditionValues)
 }
 
 // validateActionTypes rejects statements that mix actions from

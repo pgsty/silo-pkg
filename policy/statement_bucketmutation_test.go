@@ -18,6 +18,9 @@
 package policy
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/pgsty/silo-pkg/v3/policy/condition"
@@ -285,17 +288,6 @@ func TestStatementBucketMutationFixedWidthWildcardNotBroadened(t *testing.T) {
 		}
 	}
 
-	// The same pattern keeps its historical meaning everywhere else: it never
-	// authorized these bucket-level requests, and it still does not.
-	listStatement := NewStatement("",
-		Allow,
-		NewActionSet(ListBucketAction),
-		NewResourceSet(NewResource("mybucke?")),
-		condition.NewFunctions(),
-	)
-	if listStatement.IsAllowed(Args{Action: ListBucketAction, BucketName: "mybucket"}) {
-		t.Fatalf("ListBucket on mybucke? was never authorized at bucket level; behavior must be unchanged")
-	}
 }
 
 // A trailing wildcard absorbs the historical slash, so patterns like
@@ -331,6 +323,69 @@ func TestStatementBucketMutationLegacyShimRestores(t *testing.T) {
 		)
 		if !statement.IsAllowed(Args{Action: action, BucketName: "mybucket"}) {
 			t.Fatalf("legacy shim should restore mybucket/* granting %v at bucket level", action)
+		}
+	}
+}
+
+func TestPolicyBucketNamePatterns(t *testing.T) {
+	previous := legacyBucketResourceMatch.Load()
+	t.Cleanup(func() { SetLegacyBucketResourceMatch(previous) })
+
+	for _, legacy := range []bool{false, true} {
+		SetLegacyBucketResourceMatch(legacy)
+		for _, tc := range []struct {
+			name        string
+			action      Action
+			effect      Effect
+			notResource bool
+			pattern     string
+			bucket      string
+			object      string
+			want        bool
+		}{
+			{"bucket grant", ListBucketAction, Allow, false, "reports-?", "reports-a", "", !legacy},
+			{"different bucket", ListBucketAction, Allow, false, "reports-?", "reports-ab", "", false},
+			{"bucket exclusion", ListBucketAction, Allow, true, "*-archive", "reports-archive", "", legacy},
+			{"other bucket outside exclusion", ListBucketAction, Allow, true, "*-archive", "reports-live", "", true},
+			{"explicit deny", ListBucketAction, Deny, false, "reports-?", "reports-a", "", legacy},
+			{"exception to deny", ListBucketAction, Deny, true, "reports-?", "reports-a", "", !legacy},
+			{"outside exception to deny", ListBucketAction, Deny, true, "reports-?", "reports-ab", "", false},
+			{"substituted bucket", ListBucketAction, Allow, false, "${aws:username}-?", "reports-a", "", !legacy},
+			{"bucket admin", GetBucketQuotaAdminAction, Allow, false, "reports-?", "reports-a", "", !legacy},
+			{"sensitive bucket grant", PutBucketVersioningAction, Allow, false, "reports-?", "reports-a", "", false},
+			{"sensitive bucket exclusion", PutBucketVersioningAction, Allow, true, "reports-?", "reports-a", "", legacy},
+			{"sensitive bucket deny", PutBucketVersioningAction, Deny, false, "reports-?", "reports-a", "", legacy},
+			{"sensitive deny preserves its boundary", PutBucketVersioningAction, Deny, true, "reports-?", "reports-a", "", false},
+			{"sensitive deny retains existing exception", PutBucketVersioningAction, Deny, true, "reports-a/*", "reports-a", "", true},
+			{"bucket pattern on object", GetObjectAction, Allow, false, "reports-?", "reports-a", "daily.csv", false},
+			{"object grant", GetObjectAction, Allow, false, "reports-?/daily.csv", "reports-a", "daily.csv", true},
+		} {
+			t.Run(fmt.Sprintf("legacy=%t/%s", legacy, tc.name), func(t *testing.T) {
+				actions := NewActionSet(tc.action)
+				statement := Statement{Effect: tc.effect, Actions: actions}
+				resources := NewResourceSet(NewResource(tc.pattern))
+				if tc.notResource {
+					statement.NotResources = resources
+				} else {
+					statement.Resources = resources
+				}
+				doc := Policy{Version: DefaultVersion, Statements: []Statement{statement}}
+				if tc.effect == Deny {
+					doc.Statements = append(doc.Statements, Statement{Effect: Allow, Actions: actions, Resources: NewResourceSet(NewResource("*"))})
+				}
+				data, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed, err := ParseConfigStrict(bytes.NewReader(data))
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := Args{Action: tc.action, BucketName: tc.bucket, ObjectName: tc.object, ConditionValues: map[string][]string{"username": {"reports"}}}
+				if got := parsed.IsAllowed(args); got != tc.want {
+					t.Errorf("%s on %s/%s = %t, want %t", tc.action, tc.bucket, tc.object, got, tc.want)
+				}
+			})
 		}
 	}
 }
