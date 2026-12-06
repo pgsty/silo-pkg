@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/minio/minio-go/v7/pkg/set"
 )
@@ -118,16 +119,90 @@ func (resourceSet ResourceSet) Match(resource string, conditionValues map[string
 
 // KMS names identify keys verbatim. Older admin policies may contain resources
 // that fail KMS validation on policy writes. Those entries cannot grant access
-// or exempt a key from an explicit denial.
-func (resourceSet ResourceSet) matchesKMSKey(key string, values map[string][]string, invalidMatches bool) bool {
+// or exempt a key from an explicit denial, while valid S3 bucket resources on
+// mixed admin statements (such as admin:*) simply do not match KMS keys.
+func (resourceSet ResourceSet) matchesKMSKey(key string, values map[string][]string, invalidMatches, allowS3 bool) bool {
 	for r := range resourceSet {
-		if !r.isKMS() || r.IsBareARN() || !r.IsValid() {
+		if r.IsBareARN() || !r.IsValid() {
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if !r.isKMS() {
+			if allowS3 && r.isS3() {
+				continue
+			}
 			if invalidMatches {
 				return true
 			}
 			continue
 		}
 		if r.match(key, key, values) {
+			return true
+		}
+	}
+	return false
+}
+
+func (resourceSet ResourceSet) matchesAnyKMSKey(invalidMatches, allowS3 bool) bool {
+	for r := range resourceSet {
+		if r.IsBareARN() || !r.IsValid() {
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if !r.isKMS() {
+			if allowS3 && r.isS3() {
+				continue
+			}
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (resourceSet ResourceSet) matchesAllKMSKeys(invalidMatches, allowS3 bool) bool {
+	for r := range resourceSet {
+		if r.IsBareARN() || !r.IsValid() {
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if !r.isKMS() {
+			if allowS3 && r.isS3() {
+				continue
+			}
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if strings.TrimLeft(r.Pattern, "*") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (resourceSet ResourceSet) matchS3(resource string, conditionValues map[string][]string, invalidMatches, allowKMS bool) bool {
+	for r := range resourceSet {
+		if r.Type == ResourceARNKMS {
+			if allowKMS && !r.IsBareARN() && r.IsValid() {
+				continue
+			}
+			if invalidMatches {
+				return true
+			}
+			continue
+		}
+		if r.Match(resource, conditionValues) {
 			return true
 		}
 	}
@@ -200,6 +275,19 @@ func (resourceSet ResourceSet) ValidateKMS() error {
 	for resource := range resourceSet {
 		if !resource.isKMS() {
 			return Errorf("resource '%v' type is not KMS", resource)
+		}
+		if err := resource.Validate(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (resourceSet ResourceSet) validateAdminMixed() error {
+	for resource := range resourceSet {
+		if !resource.isS3() && !resource.isKMS() {
+			return Errorf("resource '%v' type is not S3 or KMS", resource)
 		}
 		if err := resource.Validate(); err != nil {
 			return err

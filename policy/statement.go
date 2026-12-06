@@ -158,18 +158,39 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			return false
 		}
 
-		// Both KMS APIs pass the concrete key in BucketName. Match the
-		// requested operation even when the statement uses an action wildcard.
-		if args.BucketName != "" && args.ObjectName == "" {
-			switch args.Action {
-			case KMSCreateKeyAdminAction, KMSKeyStatusAdminAction, KMSCreateKeyAction, KMSKeyStatusAction, KMSListKeysAction:
-				key, values := args.BucketName, args.ConditionValues
-				if len(statement.Resources) > 0 && !statement.Resources.matchesKMSKey(key, values, statement.Effect == Deny) {
+		// KMS APIs pass the concrete key in BucketName, or leave BucketName
+		// empty for server-level status endpoints and the first phase of
+		// two-phase authorization (such as kms:ListKeys). Evaluate KMS
+		// resources and exclusions consistently across both forms, even
+		// when the statement uses an action wildcard such as admin:*.
+		if args.ObjectName == "" && (KMSAction(args.Action).IsValid() ||
+			args.Action == KMSCreateKeyAdminAction || args.Action == KMSKeyStatusAdminAction) {
+			values := args.ConditionValues
+			allowS3 := statement.hasAdminResource()
+			if args.BucketName != "" {
+				key := args.BucketName
+				if len(statement.Resources) > 0 && !statement.Resources.matchesKMSKey(key, values, statement.Effect == Deny, allowS3) {
 					return false
 				}
-				return !statement.NotResources.matchesKMSKey(key, values, statement.Effect == Allow) &&
+				return !statement.NotResources.matchesKMSKey(key, values, statement.Effect == Allow, allowS3) &&
 					statement.Conditions.Evaluate(values)
 			}
+			if statement.Effect == Deny {
+				if len(statement.Resources) > 0 && !statement.Resources.matchesAllKMSKeys(true, allowS3) {
+					return false
+				}
+				if len(statement.NotResources) > 0 && statement.NotResources.matchesAnyKMSKey(false, allowS3) {
+					return false
+				}
+				return statement.Conditions.Evaluate(values)
+			}
+			if len(statement.Resources) > 0 && !statement.Resources.matchesAnyKMSKey(false, allowS3) {
+				return false
+			}
+			if len(statement.NotResources) > 0 && statement.NotResources.matchesAllKMSKeys(true, allowS3) {
+				return false
+			}
+			return statement.Conditions.Evaluate(values)
 		}
 
 		resource := smallBufPool.Get().(*bytes.Buffer)
@@ -220,16 +241,10 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			}
 		}
 
-		if statement.isKMS() {
-			if resource.Len() == 1 && resource.String() == "/" || len(statement.Resources) == 0 {
-				// In previous MinIO versions, KMS statements ignored Resources, so if len(statement.Resources) == 0,
-				// allow backward compatibility by not trying to Match.
-
-				// When resource is "/", this allows evaluating KMS statements while explicitly excluding Resource,
-				// by passing Args with empty BucketName and ObjectName. This is useful when doing a
-				// two-phase authorization of a request.
-				return statement.Conditions.Evaluate(args.ConditionValues)
-			}
+		if statement.isKMS() && len(statement.Resources) == 0 && len(statement.NotResources) == 0 {
+			// In previous MinIO versions, KMS statements ignored Resources, so when neither
+			// Resource nor NotResource is set, allow backward compatibility without matching.
+			return statement.Conditions.Evaluate(args.ConditionValues)
 		}
 
 		// Named KMS requests were checked above. Of the remaining admin
@@ -238,10 +253,11 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 
 		if !ignoreResourceMatch {
 			name := resource.String()
-			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect, false) {
+			allowKMS := statement.isAdmin() && statement.hasKMSAdminResource()
+			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect, false, allowKMS) {
 				return false
 			}
-			if len(statement.NotResources) > 0 && statement.NotResources.matchIAMResource(name, args, statement.Effect, true) {
+			if len(statement.NotResources) > 0 && statement.NotResources.matchIAMResource(name, args, statement.Effect, true, allowKMS) {
 				return false
 			}
 		}
@@ -254,8 +270,9 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 
 // matchIAMResource accounts for bucket patterns while preserving the legacy
 // matcher and SILO's existing authorization boundary on sensitive writes.
-func (resources ResourceSet) matchIAMResource(name string, args *Args, effect Effect, exclusion bool) bool {
-	matched := resources.Match(name, args.ConditionValues)
+func (resources ResourceSet) matchIAMResource(name string, args *Args, effect Effect, exclusion, allowKMS bool) bool {
+	invalidMatches := (effect == Deny && !exclusion) || (effect == Allow && exclusion)
+	matched := resources.matchS3(name, args.ConditionValues, invalidMatches, allowKMS)
 	if args.ObjectName != "" || args.BucketName == "" || legacyBucketResourceMatch.Load() {
 		return matched
 	}
@@ -273,10 +290,10 @@ func (resources ResourceSet) matchIAMResource(name string, args *Args, effect Ef
 			return matched
 		}
 		if effect == Allow && !exclusion {
-			return matched && resources.Match(args.BucketName, args.ConditionValues)
+			return matched && resources.matchS3(args.BucketName, args.ConditionValues, invalidMatches, allowKMS)
 		}
 	}
-	return matched || resources.Match(args.BucketName, args.ConditionValues)
+	return matched || resources.matchS3(args.BucketName, args.ConditionValues, invalidMatches, allowKMS)
 }
 
 // validateActionTypes rejects statements that mix actions from
@@ -334,6 +351,10 @@ func (statement Statement) hasAdminResource() bool {
 		}
 	}
 	return false
+}
+
+func (statement Statement) hasKMSAdminResource() bool {
+	return statement.Actions.Match(KMSCreateKeyAdminAction) || statement.Actions.Match(KMSKeyStatusAdminAction)
 }
 
 func (statement Statement) isSTS() bool {
@@ -600,11 +621,15 @@ func (statement Statement) validateAdmin(strict bool) error {
 		if len(statement.Resources) > 0 && len(statement.NotResources) > 0 {
 			return Errorf("Resource and NotResource cannot be specified in the same admin statement")
 		}
+		hasBucket := statement.hasAdminResource()
+		hasKMS := statement.hasKMSAdminResource()
 		var validate func(ResourceSet) error
 		switch {
-		case statement.hasAdminResource():
+		case hasBucket && hasKMS:
+			validate = ResourceSet.validateAdminMixed
+		case hasBucket:
 			validate = ResourceSet.ValidateS3
-		case statement.Actions.Match(KMSCreateKeyAdminAction), statement.Actions.Match(KMSKeyStatusAdminAction):
+		case hasKMS:
 			validate = ResourceSet.ValidateKMS
 		default:
 			return nil
