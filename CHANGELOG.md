@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.17.2 — 2026-12-06
+
+- Apply the same KMS scope to keyless checks and named keys when wildcard
+  patterns cover every nonempty key, including equivalent sets of patterns.
+- Preserve KMS resource scope when narrowing admin action lists. Reject bare
+  KMS ARNs on policy writes and fail closed when evaluating stored ones.
+
 ## v3.17.1 — 2026-12-06
 
 - Keep S3 bucket and KMS key resource namespaces separate on mixed admin
