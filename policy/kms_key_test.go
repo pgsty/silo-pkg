@@ -267,3 +267,70 @@ func TestKeylessAndTwoPhaseKMSPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestKMSAllNonemptyKeys(t *testing.T) {
+	for _, tc := range []struct {
+		patterns []string
+		all      bool
+	}{
+		{[]string{"?*"}, true}, {[]string{"*?"}, true}, {[]string{"**?**"}, true},
+		{[]string{"?", "??", "*???"}, true}, {[]string{"?", "???*"}, false},
+		{[]string{"?"}, false}, {[]string{"??*"}, false}, {[]string{"team-*"}, false},
+	} {
+		scope := NewResourceSet()
+		for _, p := range tc.patterns {
+			scope.Add(NewKMSResource(p))
+		}
+		actions := NewActionSet(KMSListKeysAction)
+		for _, s := range []Statement{
+			{Actions: actions, Effect: Deny, Resources: scope},
+			{Actions: actions, Effect: Allow, NotResources: scope},
+		} {
+			if got := s.IsAllowed(Args{Action: KMSListKeysAction}); got == tc.all {
+				t.Errorf("%s %v: keyless allowed=%t, want %t", s.Effect, tc.patterns, got, !tc.all)
+			}
+			for _, key := range []string{"a", "ab", "abc", "team-east"} {
+				want := !scope.Match(key, nil)
+				if got := s.IsAllowed(Args{Action: KMSListKeysAction, BucketName: key}); got != want {
+					t.Errorf("%s %v: key %q allowed=%t, want %t", s.Effect, tc.patterns, key, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestKMSAdminResourceAfterActionNarrowing(t *testing.T) {
+	for _, actions := range []string{`"admin:*"`, `["admin:KMSKeyStatus","admin:ServerInfo"]`, `"admin:ServerInfo"`} {
+		doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":` + actions + `,"Resource":"arn:minio:kms:::team"}]}`
+		p, err := ParseConfigStrict(strings.NewReader(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.IsAllowed(Args{Action: Action(ServerInfoAdminAction)}) {
+			t.Errorf("KMS key scope granted ServerInfo with actions %s", actions)
+		}
+	}
+}
+
+func TestStoredBareKMSARNAdminDecisions(t *testing.T) {
+	for _, resource := range []string{ResourceARNKMSPrefix, "*" + ResourceARNKMSPrefix} {
+		for _, stmt := range []string{
+			`{"Effect":"Allow","Action":"admin:*","NotResource":%q}`,
+			`{"Effect":"Allow","Action":"admin:*"},{"Effect":"Deny","Action":"admin:*","Resource":%q}`,
+		} {
+			doc := `{"Version":"2012-10-17","Statement":[` + fmt.Sprintf(stmt, resource) + `]}`
+			if _, err := ParseConfigStrict(strings.NewReader(doc)); err == nil {
+				t.Fatalf("accepted new policy with %q", resource)
+			}
+			p, err := ParseConfig(strings.NewReader(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range []Args{{Action: Action(ServerInfoAdminAction)}, {Action: Action(GetBucketQuotaAdminAction), BucketName: "team"}, {Action: KMSKeyStatusAdminAction}, {Action: KMSKeyStatusAdminAction, BucketName: "team"}} {
+				if p.IsAllowed(args) {
+					t.Errorf("stored bare KMS ARN granted %s on %q", args.Action, args.BucketName)
+				}
+			}
+		}
+	}
+}

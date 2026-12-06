@@ -167,7 +167,12 @@ func (resourceSet ResourceSet) matchesAnyKMSKey(invalidMatches, allowS3 bool) bo
 	return false
 }
 
-func (resourceSet ResourceSet) matchesAllKMSKeys(invalidMatches, allowS3 bool) bool {
+func (resourceSet ResourceSet) matchesAllKMSKeys(values map[string][]string, invalidMatches, allowS3 bool) bool {
+	// Wildcard-only patterns cover either an exact byte length (one per '?')
+	// or every length from that point on (when '*' is present). KMS key
+	// names are nonempty. Different entries may cover the lengths together.
+	var exactLengths map[int]bool
+	var unboundedFrom int
 	for r := range resourceSet {
 		if r.IsBareARN() || !r.IsValid() {
 			if invalidMatches {
@@ -184,7 +189,36 @@ func (resourceSet ResourceSet) matchesAllKMSKeys(invalidMatches, allowS3 bool) b
 			}
 			continue
 		}
-		if strings.TrimLeft(r.Pattern, "*") == "" {
+		pattern := r.expandedPattern(values)
+		if strings.Trim(pattern, "*?") != "" {
+			continue
+		}
+		length := strings.Count(pattern, "?")
+		if length < len(pattern) {
+			if length <= 1 {
+				return true
+			}
+			if unboundedFrom == 0 || length < unboundedFrom {
+				unboundedFrom = length
+			}
+		} else {
+			if exactLengths == nil {
+				exactLengths = make(map[int]bool)
+			}
+			exactLengths[length] = true
+		}
+	}
+	for length := 1; length < unboundedFrom; length++ {
+		if !exactLengths[length] {
+			return false
+		}
+	}
+	return unboundedFrom != 0
+}
+
+func (resourceSet ResourceSet) namesKMSNamespace() bool {
+	for r := range resourceSet {
+		if r.namesKMSNamespace() {
 			return true
 		}
 	}
@@ -193,8 +227,8 @@ func (resourceSet ResourceSet) matchesAllKMSKeys(invalidMatches, allowS3 bool) b
 
 func (resourceSet ResourceSet) matchS3(resource string, conditionValues map[string][]string, invalidMatches, allowKMS bool) bool {
 	for r := range resourceSet {
-		if r.Type == ResourceARNKMS {
-			if allowKMS && !r.IsBareARN() && r.IsValid() {
+		if r.namesKMSNamespace() {
+			if allowKMS && r.Type == ResourceARNKMS && r.IsValid() {
 				continue
 			}
 			if invalidMatches {

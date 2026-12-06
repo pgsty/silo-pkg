@@ -176,7 +176,7 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 					statement.Conditions.Evaluate(values)
 			}
 			if statement.Effect == Deny {
-				if len(statement.Resources) > 0 && !statement.Resources.matchesAllKMSKeys(true, allowS3) {
+				if len(statement.Resources) > 0 && !statement.Resources.matchesAllKMSKeys(values, true, allowS3) {
 					return false
 				}
 				if len(statement.NotResources) > 0 && statement.NotResources.matchesAnyKMSKey(false, allowS3) {
@@ -187,7 +187,7 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			if len(statement.Resources) > 0 && !statement.Resources.matchesAnyKMSKey(false, allowS3) {
 				return false
 			}
-			if len(statement.NotResources) > 0 && statement.NotResources.matchesAllKMSKeys(true, allowS3) {
+			if len(statement.NotResources) > 0 && statement.NotResources.matchesAllKMSKeys(values, true, allowS3) {
 				return false
 			}
 			return statement.Conditions.Evaluate(values)
@@ -247,13 +247,20 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			return statement.Conditions.Evaluate(args.ConditionValues)
 		}
 
-		// Named KMS requests were checked above. Of the remaining admin
-		// actions, only bucket-scoped actions use resource matching here.
-		ignoreResourceMatch := statement.isSTS() || (statement.isAdmin() && !statement.hasAdminResource())
-
-		if !ignoreResourceMatch {
+		allowKMS := false
+		if statement.isAdmin() {
+			allowKMS = statement.hasKMSAdminResource()
+			if !statement.hasAdminResource() {
+				// Resource-less admin actions historically ignore S3 scope.
+				// Retain KMS scope even when an action list is narrowed.
+				if !allowKMS && !statement.Resources.namesKMSNamespace() && !statement.NotResources.namesKMSNamespace() {
+					return statement.Conditions.Evaluate(args.ConditionValues)
+				}
+				allowKMS = true
+			}
+		}
+		if !statement.isSTS() {
 			name := resource.String()
-			allowKMS := statement.isAdmin() && statement.hasKMSAdminResource()
 			if len(statement.Resources) > 0 && !statement.Resources.matchIAMResource(name, args, statement.Effect, false, allowKMS) {
 				return false
 			}

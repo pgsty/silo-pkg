@@ -103,6 +103,11 @@ func (r Resource) isKMS() bool {
 	return r.Type == ResourceARNKMS || r.Type == ResourceARNAll
 }
 
+// A stored bare ARN retains its namespace in Pattern after normalization.
+func (r Resource) namesKMSNamespace() bool {
+	return r.Type == ResourceARNKMS || (r.Type == ResourceARNAll && r.Pattern == ResourceARNKMSPrefix)
+}
+
 func (r Resource) isS3() bool {
 	return r.Type == ResourceARNS3 || r.Type == ResourceARNAll
 }
@@ -156,13 +161,18 @@ func (r Resource) Match(resource string, conditionValues map[string][]string) bo
 }
 
 func (r Resource) match(resource, exact string, conditionValues map[string][]string) bool {
+	pattern := r.expandedPattern(conditionValues)
+	if exact != "." && exact == pattern {
+		return true
+	}
+	return wildcard.Match(pattern, resource)
+}
+
+func (r Resource) expandedPattern(conditionValues map[string][]string) string {
 	// Happy path, with no replacements
 	idx := strings.IndexByte(r.Pattern, '$')
 	if idx < 0 {
-		if exact != "." && exact == r.Pattern {
-			return true
-		}
-		return wildcard.Match(r.Pattern, resource)
+		return r.Pattern
 	}
 
 	// Use a small buffer
@@ -192,7 +202,7 @@ func (r Resource) match(resource, exact string, conditionValues map[string][]str
 		ckey := condition.KeyName(remain[2:keyEnds])
 
 		// Only replace keys we know
-		if rvalues, ok := conditionValues[ckey.Name()]; condition.CommonKeysMap[ckey] && ok && rvalues[0] != "" {
+		if rvalues := conditionValues[ckey.Name()]; condition.CommonKeysMap[ckey] && len(rvalues) > 0 && rvalues[0] != "" {
 			pat.WriteString(rvalues[0])
 		} else {
 			// Write without replacing...
@@ -202,11 +212,7 @@ func (r Resource) match(resource, exact string, conditionValues map[string][]str
 		}
 		remain = remain[keyEnds+1:]
 	}
-	pattern := pat.String()
-	if exact != "." && exact == pattern {
-		return true
-	}
-	return wildcard.Match(pattern, resource)
+	return pat.String()
 }
 
 // MarshalJSON - encodes Resource to JSON data.
