@@ -1,5 +1,18 @@
 # Changelog
 
+## v3.17.1 — 2026-12-06
+
+- Keep S3 bucket and KMS key resource namespaces separate on mixed admin
+  statements such as `admin:*` so valid S3 `Resource` denials or `NotResource`
+  exclusions do not block named KMS key actions, and valid KMS key resources do
+  not match S3 buckets or fail strict admin validation. Malformed stored KMS
+  resources continue to fail closed.
+- Evaluate `Resource` and `NotResource` consistently on keyless KMS status
+  routes and the first phase of two-phase KMS key listing (`kms:ListKeys`) so
+  key-scoped `Deny` statements filter individual keys instead of blocking the
+  entire listing or status call, while wildcard denials and malformed stored
+  resources still fail closed.
+
 ## v3.17.0 — 2026-12-04
 
 - Enforce key resources and exclusions for KMS key creation and status checks,

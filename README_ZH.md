@@ -6,7 +6,7 @@ Pigsty 维护的 [minio/pkg](https://github.com/minio/pkg) 分支，为 SILO Ser
 
 ## 当前版本
 
-**v3.17.0** 要求 **Go 1.27.4**。策略引擎按目标密钥评估 KMS 密钥创建和状态查询权限。接入本版本的服务端需传入实际选用的密钥。升级前请核对这些操作的授权，使用与目标密钥匹配的 KMS 资源，例如 `arn:minio:kms:::team-a`。
+**v3.17.1** 要求 **Go 1.27.4**。策略引擎按目标密钥评估 KMS 密钥创建和状态查询权限，并在 `admin:*` 等混合管理语句中严格隔离 S3 存储桶与 KMS 密钥资源命名空间。接入本版本的服务端需传入实际选用的密钥。升级前请核对这些操作的授权，使用与目标密钥匹配的 KMS 资源，例如 `arn:minio:kms:::team-a`。
 
 桶级 IAM 策略按桶名匹配 `Resource` 和 `NotResource`。SSE-KMS 上传条件按加密实际使用的密钥名比较。[变更记录](CHANGELOG.md) · [GitHub Releases](https://github.com/pgsty/silo-pkg/releases)
 
@@ -17,7 +17,7 @@ Pigsty 维护的 [minio/pkg](https://github.com/minio/pkg) 分支，为 SILO Ser
 直接声明模块，无需 `replace`：
 
 ```go
-require github.com/pgsty/silo-pkg/v3 v3.17.0
+require github.com/pgsty/silo-pkg/v3 v3.17.1
 ```
 
 ```go

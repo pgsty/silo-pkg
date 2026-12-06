@@ -7,11 +7,12 @@ collection of common packages used in MinIO projects. It exists so the
 community MinIO fork has somewhere to take fixes that upstream, now driven by a
 closed product, will not carry.
 
-**v3.17.0** requires **Go 1.27.4**. The policy evaluator checks KMS key
-creation and status against the selected key. Servers adopting this release
-must pass that key to the evaluator. Before upgrading, review grants for these
-operations and use resources that match the intended keys, such as
-`arn:minio:kms:::team-a`.
+**v3.17.1** requires **Go 1.27.4**. The policy evaluator checks KMS key
+creation and status against the selected key while keeping S3 bucket and KMS
+key resource namespaces separate on mixed `admin:*` statements. Servers
+adopting this release must pass the effective key to the evaluator. Before
+upgrading, review grants for these operations and use resources that match the
+intended keys, such as `arn:minio:kms:::team-a`.
 
 Bucket-level IAM policies match `Resource` and `NotResource` against the bucket
 name. SSE-KMS upload conditions compare the key name used for encryption.
@@ -26,7 +27,7 @@ Import it directly. This repository declares `module github.com/pgsty/silo-pkg/v
 so a consumer requires it by name and needs no `replace` directive:
 
 ```go
-require github.com/pgsty/silo-pkg/v3 v3.17.0
+require github.com/pgsty/silo-pkg/v3 v3.17.1
 ```
 
 ```go
