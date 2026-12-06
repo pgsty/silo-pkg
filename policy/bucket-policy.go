@@ -166,6 +166,16 @@ func (policy BucketPolicy) Validate(bucketName string) error {
 	return nil
 }
 
+// ValidateStrict validates all statements with strict write rules.
+func (policy BucketPolicy) ValidateStrict() error {
+	for _, statement := range policy.Statements {
+		if err := statement.ValidateStrict(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ParseBucketPolicyConfig - parses data in given reader to Policy.
 func ParseBucketPolicyConfig(reader io.Reader, bucketName string) (*BucketPolicy, error) {
 	data, err := io.ReadAll(reader)

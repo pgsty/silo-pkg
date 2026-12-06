@@ -275,3 +275,89 @@ func TestBareARNSerializationAliasRemainsStrict(t *testing.T) {
 		t.Fatal("strict parsing accepted the historical serialization")
 	}
 }
+
+func TestUnqualifiedResourceScope(t *testing.T) {
+	for _, field := range []string{"Resource", "NotResource"} {
+		for _, effect := range []string{"Allow", "Deny"} {
+			for _, bad := range []string{"*blue", "***", "****"} {
+				doc := `{"Version":"2012-10-17","Statement":[{"Effect":"` + effect + `","Action":"kms:KeyStatus","` + field + `":"` + bad + `"}]}`
+				if _, err := ParseConfigStrict(strings.NewReader(doc)); err == nil {
+					t.Fatalf("accepted %q in %s on %s", bad, field, effect)
+				}
+			}
+			doc := `{"Version":"2012-10-17","Statement":[{"Effect":"` + effect + `","Action":"kms:KeyStatus","` + field + `":"*blue"}]}`
+			p, err := ParseConfig(strings.NewReader(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := NoDecision
+			if effect == "Deny" {
+				want = DenyDecision
+			}
+			if got := p.Decide(&Args{Action: Action(KMSKeyStatusAction), BucketName: "blue"}); got != want {
+				t.Fatalf("stored %s %s decision = %v, want %v", effect, field, got, want)
+			}
+		}
+	}
+}
+
+func TestNotActionResourceNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		exclude, resource string
+		action            Action
+		bucket, object    string
+		want              Decision
+	}{
+		{"kms:KeyStatus", ResourceARNKMSPrefix + "blue", Action(KMSCreateKeyAction), "blue", "", DenyDecision},
+		{"kms:KeyStatus", ResourceARNKMSPrefix + "blue", Action(KMSKeyStatusAction), "blue", "", NoDecision},
+		{"admin:ServerInfo", ResourceARNPrefix + "blue", Action(KMSKeyStatusAdminAction), "blue", "", NoDecision},
+		{"admin:ServerInfo", ResourceARNPrefix + "blue", Action(GetBucketQuotaAdminAction), "blue", "", DenyDecision},
+		{"s3tables:DeleteTable", ResourceARNS3TablesPrefix + "bucket/wh/table/t1", Action(GetObjectAction), "wh", "t1/part-0.parquet", DenyDecision},
+		{"s3tables:DeleteTable", ResourceARNS3TablesPrefix + "bucket/wh/table/t1", Action(KMSKeyStatusAction), "blue", "", NoDecision},
+	} {
+		doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Deny","NotAction":"` + tc.exclude + `","Resource":"` + tc.resource + `"}]}`
+		p, err := ParseConfigStrict(strings.NewReader(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Decide(&Args{Action: tc.action, BucketName: tc.bucket, ObjectName: tc.object}); got != tc.want {
+			t.Errorf("%s on %s: decision %v, want %v", tc.action, tc.resource, got, tc.want)
+		}
+	}
+}
+
+func TestLegacyBucketResourceOnReadAndWrite(t *testing.T) {
+	for _, effect := range []string{"Allow", "Deny"} {
+		for _, field := range []string{"Resource", "NotResource"} {
+			doc := `{"Version":"2012-10-17","Statement":[{"Principal":"*","Effect":"` + effect + `","Action":"s3:GetObject","` + field + `":"*reports*"}]}`
+			p, err := ParseBucketPolicyConfig(strings.NewReader(doc), "reports")
+			if err != nil {
+				t.Fatalf("loading stored %s %s: %v", effect, field, err)
+			}
+			if p.ValidateStrict() == nil {
+				t.Errorf("write accepted ambiguous %s", field)
+			}
+			args := BucketPolicyArgs{Action: GetObjectAction, BucketName: "reports", ObjectName: "summary", IsOwner: effect == "Deny"}
+			if p.IsAllowed(args) {
+				t.Errorf("ambiguous %s %s authorized the request", effect, field)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		notAction string
+		wantErr   bool
+	}{
+		{"s3:PutObject", false},
+		{"admin:CreateUser", true},
+		{"bogus:Action", true},
+	} {
+		doc := `{"Version":"2012-10-17","Statement":[{"Principal":"*","Effect":"Allow","NotAction":"` + tc.notAction + `","Resource":"arn:aws:s3:::reports/*"}]}`
+		p, err := ParseBucketPolicyConfig(strings.NewReader(doc), "reports")
+		if err != nil {
+			t.Fatalf("loading stored NotAction %s: %v", tc.notAction, err)
+		}
+		if (p.ValidateStrict() != nil) != tc.wantErr {
+			t.Errorf("ValidateStrict NotAction=%q err=%v, wantErr=%v", tc.notAction, p.ValidateStrict(), tc.wantErr)
+		}
+	}
+}

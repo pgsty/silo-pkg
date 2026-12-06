@@ -99,6 +99,13 @@ func (r Resource) IsBareARN() bool {
 	return ok
 }
 
+// Wildcards with a suffix were historically serialized as "*" plus Pattern.
+// Only all-star spellings denote the global resource. Bare ARN aliases have
+// their own compatibility rules.
+func (r Resource) ambiguousWildcard() bool {
+	return r.Type == ResourceARNAll && strings.Trim(r.Pattern, "*") != "" && !r.IsBareARN()
+}
+
 func (r Resource) isKMS() bool {
 	return r.Type == ResourceARNKMS || r.Type == ResourceARNAll
 }
@@ -157,7 +164,7 @@ func (r Resource) MatchResource(resource string) bool {
 
 // Match - matches object name with resource pattern, including specific conditionals.
 func (r Resource) Match(resource string, conditionValues map[string][]string) bool {
-	return r.match(resource, path.Clean(resource), conditionValues)
+	return !r.ambiguousWildcard() && r.match(resource, path.Clean(resource), conditionValues)
 }
 
 func (r Resource) match(resource, exact string, conditionValues map[string][]string) bool {
@@ -278,18 +285,15 @@ func (r Resource) ValidateBucket(bucketName string) error {
 
 // ParseResource - parses string to Resource.
 func ParseResource(s string) (Resource, error) {
-	r := Resource{}
-	for k, v := range ARNPrefixToType {
-		if s == k {
-			// all pattern
-			r.Type = ResourceARNAll
-			r.Pattern = k
-			continue
-		}
-		if rem, ok := strings.CutPrefix(s, k); ok {
-			r.Type = v
-			r.Pattern = rem
-			break
+	var r Resource
+	if _, exact := ARNPrefixToType[s]; exact {
+		r = Resource{Type: ResourceARNAll, Pattern: s}
+	} else {
+		for prefix, typ := range ARNPrefixToType {
+			if pattern, ok := strings.CutPrefix(s, prefix); ok {
+				r = Resource{Type: typ, Pattern: pattern}
+				break
+			}
 		}
 	}
 	if r.Type == unknownARN {

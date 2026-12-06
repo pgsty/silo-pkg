@@ -157,6 +157,11 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			statement.NotActions.Match(args.Action) {
 			return false
 		}
+		// An ambiguous stored scope cannot grant access or create an
+		// exception to a denial. Other statements retain their own scope.
+		if statement.Resources.hasAmbiguousWildcard() || statement.NotResources.hasAmbiguousWildcard() {
+			return statement.Effect == Deny && statement.Conditions.Evaluate(args.ConditionValues)
+		}
 
 		// KMS APIs pass the concrete key in BucketName, or leave BucketName
 		// empty for server-level status endpoints and the first phase of
@@ -166,7 +171,7 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 		if args.ObjectName == "" && (KMSAction(args.Action).IsValid() ||
 			args.Action == KMSCreateKeyAdminAction || args.Action == KMSKeyStatusAdminAction) {
 			values := args.ConditionValues
-			allowS3 := statement.hasAdminResource()
+			allowS3 := len(statement.NotActions) > 0 || statement.hasAdminResource()
 			if args.BucketName != "" {
 				key := args.BucketName
 				if len(statement.Resources) > 0 && !statement.Resources.matchesKMSKey(key, values, statement.Effect == Deny, allowS3) {
@@ -204,7 +209,7 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 		}
 		resource.WriteString(args.ObjectName)
 
-		if statement.isTable() && !TableAction(args.Action).IsValid() {
+		if (statement.isTable() || statement.Resources.namesTableNamespace() || statement.NotResources.namesTableNamespace()) && !TableAction(args.Action).IsValid() {
 			// When a tables policy statement (for example
 			//   "Action":   ["s3tables:GetTableData"],
 			//   "Resource": ["arn:aws:s3tables:::bucket/wh/table/uuid"]
@@ -247,7 +252,7 @@ func (statement Statement) IsAllowedPtr(args *Args) bool {
 			return statement.Conditions.Evaluate(args.ConditionValues)
 		}
 
-		allowKMS := false
+		allowKMS := len(statement.NotActions) > 0
 		if statement.isAdmin() {
 			allowKMS = statement.hasKMSAdminResource()
 			if !statement.hasAdminResource() {
@@ -416,6 +421,21 @@ func (statement Statement) isValid() error {
 
 	if err := statement.validateActionTypes(); err != nil {
 		return err
+	}
+
+	if len(statement.NotActions) > 0 {
+		// A complement can cover both bucket and key operations. Require
+		// an explicit scope without inferring its type from the excluded actions.
+		if !statement.SID.IsValid() {
+			return Errorf("invalid SID %v", statement.SID)
+		}
+		if (len(statement.Resources) == 0) == (len(statement.NotResources) == 0) {
+			return Errorf("NotAction requires exactly one of Resource or NotResource")
+		}
+		if err := statement.Resources.validateNotActionScope(); err != nil {
+			return err
+		}
+		return statement.NotResources.validateNotActionScope()
 	}
 
 	if statement.isAdmin() {
@@ -597,6 +617,13 @@ func (statement Statement) isValidStrict() error {
 	}
 	if err := statement.NotResources.ValidateStrict(); err != nil {
 		return err
+	}
+
+	for action := range statement.NotActions {
+		if !action.IsValid() && !AdminAction(action).IsValid() && !KMSAction(action).IsValid() &&
+			!STSAction(action).IsValid() && !TableAction(action).IsValid() && !VectorsAction(action).IsValid() {
+			return Errorf("unsupported NotAction %q", action)
+		}
 	}
 
 	if statement.isAdmin() {

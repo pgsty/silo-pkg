@@ -130,7 +130,7 @@ func (resourceSet ResourceSet) matchesKMSKey(key string, values map[string][]str
 			continue
 		}
 		if !r.isKMS() {
-			if allowS3 && r.isS3() {
+			if allowS3 && (r.isS3() || r.isTable()) {
 				continue
 			}
 			if invalidMatches {
@@ -154,7 +154,7 @@ func (resourceSet ResourceSet) matchesAnyKMSKey(invalidMatches, allowS3 bool) bo
 			continue
 		}
 		if !r.isKMS() {
-			if allowS3 && r.isS3() {
+			if allowS3 && (r.isS3() || r.isTable()) {
 				continue
 			}
 			if invalidMatches {
@@ -181,7 +181,7 @@ func (resourceSet ResourceSet) matchesAllKMSKeys(values map[string][]string, inv
 			continue
 		}
 		if !r.isKMS() {
-			if allowS3 && r.isS3() {
+			if allowS3 && (r.isS3() || r.isTable()) {
 				continue
 			}
 			if invalidMatches {
@@ -219,6 +219,15 @@ func (resourceSet ResourceSet) matchesAllKMSKeys(values map[string][]string, inv
 func (resourceSet ResourceSet) namesKMSNamespace() bool {
 	for r := range resourceSet {
 		if r.namesKMSNamespace() {
+			return true
+		}
+	}
+	return false
+}
+
+func (resourceSet ResourceSet) namesTableNamespace() bool {
+	for r := range resourceSet {
+		if r.Type == ResourceARNS3Tables {
 			return true
 		}
 	}
@@ -277,10 +286,22 @@ func (resourceSet *ResourceSet) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (resourceSet ResourceSet) hasAmbiguousWildcard() bool {
+	for r := range resourceSet {
+		if r.ambiguousWildcard() {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateStrict rejects resources tolerated only when loading existing
 // policies.
 func (resourceSet ResourceSet) ValidateStrict() error {
 	for resource := range resourceSet {
+		if resource.ambiguousWildcard() || (resource.Type == ResourceARNAll && resource.Pattern != "*" && !resource.IsBareARN()) {
+			return Errorf("invalid resource %q: specify an ARN or the global wildcard", resource.String())
+		}
 		if resource.IsBareARN() {
 			return Errorf("invalid resource '%v' - an ARN prefix with no resource after it does not name a resource; specify a resource, or use '%v*' to mean every resource under that prefix",
 				resource.Pattern, resource.Pattern)
@@ -322,6 +343,19 @@ func (resourceSet ResourceSet) validateAdminMixed() error {
 	for resource := range resourceSet {
 		if !resource.isS3() && !resource.isKMS() {
 			return Errorf("resource '%v' type is not S3 or KMS", resource)
+		}
+		if err := resource.Validate(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (resourceSet ResourceSet) validateNotActionScope() error {
+	for resource := range resourceSet {
+		if !resource.isS3() && !resource.isKMS() && !resource.isTable() {
+			return Errorf("resource '%v' type is not S3, S3 Tables, or KMS", resource)
 		}
 		if err := resource.Validate(); err != nil {
 			return err

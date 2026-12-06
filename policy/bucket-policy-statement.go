@@ -46,6 +46,11 @@ func (statement BPStatement) IsAllowed(args BucketPolicyArgs) bool {
 			statement.NotActions.Match(args.Action) {
 			return false
 		}
+		// An ambiguous stored scope cannot grant access or create an
+		// exception to a denial. Other statements retain their own scope.
+		if statement.Resources.hasAmbiguousWildcard() || statement.NotResources.hasAmbiguousWildcard() {
+			return statement.Effect == Deny && statement.Conditions.Evaluate(args.ConditionValues)
+		}
 
 		resource := args.BucketName
 		if args.ObjectName != "" {
@@ -141,6 +146,23 @@ func (statement BPStatement) Validate(bucketName string) error {
 		}
 	}
 
+	return nil
+}
+
+// ValidateStrict rejects ambiguous wildcard or bare-ARN resources and
+// unsupported NotAction entries when creating or updating bucket policies.
+func (statement BPStatement) ValidateStrict() error {
+	if err := statement.Resources.ValidateStrict(); err != nil {
+		return err
+	}
+	if err := statement.NotResources.ValidateStrict(); err != nil {
+		return err
+	}
+	for action := range statement.NotActions {
+		if !action.IsValid() {
+			return Errorf("unsupported NotAction %q", action)
+		}
+	}
 	return nil
 }
 

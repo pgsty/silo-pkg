@@ -1,5 +1,17 @@
 # Changelog
 
+## v3.17.3 — 2026-12-07
+
+- Parse unqualified star-prefixed resource strings without map-order sensitivity,
+  reject ambiguous wildcard resources (such as `*-prod` or repeated `***`
+  wildcards) on strict IAM and bucket-policy writes, and fail closed when
+  evaluating stored policies that contain them (`Allow` grants nothing; `Deny`
+  remains active when principal, action, and conditions match).
+- Validate `NotAction` statements across S3, S3 Tables, KMS, STS, Vectors, and
+  admin action namespaces, preserve explicit S3, S3 Tables, and KMS resource
+  isolation during `NotAction` evaluation, and reject unsupported `NotAction`
+  entries in `BucketPolicy.ValidateStrict`.
+
 ## v3.17.2 — 2026-12-06
 
 - Apply the same KMS scope to keyless checks and named keys when wildcard
