@@ -30,7 +30,7 @@ import "github.com/pgsty/silo-pkg/v3/policy"
 
 ## Go 与 TLS
 
-库要求 Go 1.27.4 或更新版本。运行时行为由消费方应用的 Go 版本与 `GODEBUG` 决定，不仅取决于本库的 `go.mod`。Web 环境客户端沿用 Go 默认密钥交换，LDAP/OIDC 辅助函数保留调用方提供的 TLS 配置。
+构建当前源码要求 Go 1.27.5 或更新版本。运行时行为由消费方应用的 Go 版本与 `GODEBUG` 决定，不仅取决于本库的 `go.mod`。Web 环境客户端沿用 Go 默认密钥交换，LDAP/OIDC 辅助函数保留调用方提供的 TLS 配置。
 
 默认 TLS 配置下，`GODEBUG=tlsmlkem=0` 关闭混合密钥交换；`GODEBUG=tlssecpmlkem=0` 只关闭 SecP 混合组，保留 X25519MLKEM768。两者都不会关闭证书验证。
 

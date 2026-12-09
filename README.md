@@ -51,7 +51,7 @@ the old path, but pin the new one.
 
 ## Go and TLS compatibility
 
-The library requires Go 1.27.4. Runtime
+Building the current source requires Go 1.27.5. Runtime
 defaults depend on the consuming application's Go version and `GODEBUG`, not
 just this library's `go.mod`. The web-environment client leaves TLS key exchange
 at Go defaults; LDAP and OIDC helpers also preserve caller-supplied TLS settings.
