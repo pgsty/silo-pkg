@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.17.5 — 2026-12-16
+
+- Update golang.org/x/crypto to v0.62.0 for SFTP and the coordinated SILO
+  builds. The exported Go API is unchanged.
+
 ## v3.17.4 — 2026-12-15
 
 - Require Go 1.27.5 for the shared module and its CI builds.
