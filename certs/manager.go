@@ -195,7 +195,9 @@ func (m *Manager) AddCertificate(certFile, keyFile string) (err error) {
 			// for directory changes only, while we can still watch for changes
 			// on files on other platforms. Watch parent directory on all platforms
 			// for simplicity.
-			events := make(chan notify.EventInfo, 1)
+			// A replacement can enqueue create, rename and remove events for
+			// both the staging files and the active pair before the first read.
+			events := make(chan notify.EventInfo, 32)
 
 			stop1, err := watchDirSafe(filepath.Dir(certFile), certFile, events, m.done)
 			if err != nil {
@@ -305,6 +307,19 @@ func (m *Manager) watchSymlinks(watch pair, reload <-chan struct{}) {
 	}
 }
 
+// notify resolves symlinks in the watched directory. Keep the original
+// filename for loading the pair and for polling events.
+func matchesWatchedFile(path, event string) bool {
+	if path == event {
+		return true
+	}
+	if filepath.Base(path) != filepath.Base(event) {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	return err == nil && filepath.Join(dir, filepath.Base(path)) == event
+}
+
 // watchFileEvents starts an endless loop waiting for file systems events.
 // Once an event occurs it reloads the private key and certificate that
 // has changed, if any.
@@ -322,7 +337,7 @@ func (m *Manager) watchFileEvents(watch pair, events chan notify.EventInfo, relo
 				continue
 			}
 			p := event.Path()
-			if watch.KeyFile != p && watch.CertFile != p {
+			if !matchesWatchedFile(watch.KeyFile, p) && !matchesWatchedFile(watch.CertFile, p) {
 				continue
 			}
 		case <-reload:

@@ -21,5 +21,6 @@ package certs
 
 import "github.com/rjeczalik/notify"
 
-// eventWrite contains the notify events that will cause a write
-var eventWrite = []notify.Event{notify.Create, notify.Write, notify.Rename}
+// A rename over an existing file can surface as removal of the old inode
+// on kqueue. Reload only succeeds if the new pair is complete.
+var eventWrite = []notify.Event{notify.Create, notify.Write, notify.Rename, notify.Remove}

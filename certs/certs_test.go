@@ -22,6 +22,7 @@ import (
 	"crypto/tls"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
@@ -159,5 +160,73 @@ func TestNonMatchingCertificate(t *testing.T) {
 	_, err = certs.NewManager(ctx, "public.crt", "new-private.key", tls.LoadX509KeyPair)
 	if err == nil {
 		t.Fatal("Expected to fail but got success")
+	}
+}
+
+func TestManagerReloadAfterRename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses periodic reload instead of directory events")
+	}
+	for _, name := range []string{"regular", "linked-directory"} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "linked-directory" {
+				link := filepath.Join(t.TempDir(), "certs")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Fatal(err)
+				}
+				dir = link
+			}
+			certFile, keyFile := filepath.Join(dir, "public.crt"), filepath.Join(dir, "private.key")
+			install := func(src, dest string) {
+				t.Helper()
+				data, err := os.ReadFile(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(dest+".tmp", data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Rename(dest+".tmp", dest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			install("public.crt", certFile)
+			install("private.key", keyFile)
+			m, err := certs.NewManager(t.Context(), certFile, keyFile, tls.LoadX509KeyPair)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A second rotation verifies that replacement did not detach the watcher.
+			for _, prefix := range []string{"new-", "original-"} {
+				expected, err := tls.LoadX509KeyPair(prefix+"public.crt", prefix+"private.key")
+				if err != nil {
+					t.Fatal(err)
+				}
+				install(prefix+"public.crt", certFile)
+				install(prefix+"private.key", keyFile)
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					server, err := m.GetCertificate(&tls.ClientHelloInfo{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					client, err := m.GetClientCertificate(&tls.CertificateRequestInfo{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if reflect.DeepEqual(server.Certificate, expected.Certificate) && reflect.DeepEqual(client.Certificate, expected.Certificate) {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("manager did not load %spublic.crt after replacement", prefix)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		})
 	}
 }
