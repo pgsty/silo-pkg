@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.17.4 — 2026-12-15
+
+- Require Go 1.27.5 for the shared module and its CI builds.
+- Update x/crypto to v0.61.0, x/net to v0.65.0, x/sys to v0.51.0 and
+  x/text to v0.45.0. The exported Go API is unchanged.
+
 ## v3.17.3 — 2026-12-07
 
 - Parse unqualified star-prefixed resource strings without map-order sensitivity,
