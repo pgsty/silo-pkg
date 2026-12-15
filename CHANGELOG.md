@@ -5,6 +5,7 @@
 - Require Go 1.27.5 for the shared module and its CI builds.
 - Update x/crypto to v0.61.0, x/net to v0.65.0, x/sys to v0.51.0 and
   x/text to v0.45.0. The exported Go API is unchanged.
+- Pin golangci-lint v2.16.0 and govulncheck v1.11.0 for development and CI.
 
 ## v3.17.3 — 2026-12-07
 

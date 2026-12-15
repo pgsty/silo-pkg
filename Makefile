@@ -4,7 +4,7 @@ GOOS := $(shell go env GOOS)
 
 # The installer is pinned alongside the version it installs: fetching it from
 # master means every build runs whatever that branch holds today.
-GOLANGCI_VERSION := 2.15.0
+GOLANGCI_VERSION := 2.16.0
 
 all: test
 
