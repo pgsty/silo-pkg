@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.17.6 — 2026-12-26
+
+- Update the upstream S3 SDK to a625da073cc5 to preserve standard headers
+  and user metadata with matching names.
+- Refresh LDAP, OpenID Connect, JWX, etcd and xxh3 dependencies. The module
+  still requires Go 1.27.5. The exported API is unchanged.
+
 ## v3.17.5 — 2026-12-16
 
 - Update golang.org/x/crypto to v0.62.0 for SFTP and the coordinated SILO

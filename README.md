@@ -7,7 +7,7 @@ collection of common packages used in MinIO projects. It exists so the
 community MinIO fork has somewhere to take fixes that upstream, now driven by a
 closed product, will not carry.
 
-**v3.17.5** requires **Go 1.27.5**. The policy evaluator checks KMS key
+**v3.17.6** requires **Go 1.27.5**. The policy evaluator checks KMS key
 creation and status against the selected key, keeps S3, S3 Tables, and KMS
 resource namespaces separate across explicit and `NotAction` statements, and
 rejects ambiguous unqualified wildcard resources on policy writes while failing
@@ -29,7 +29,7 @@ Import it directly. This repository declares `module github.com/pgsty/silo-pkg/v
 so a consumer requires it by name and needs no `replace` directive:
 
 ```go
-require github.com/pgsty/silo-pkg/v3 v3.17.5
+require github.com/pgsty/silo-pkg/v3 v3.17.6
 ```
 
 ```go
