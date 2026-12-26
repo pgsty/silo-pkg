@@ -18,7 +18,7 @@ intended keys, such as `arn:minio:kms:::team-a`.
 
 Bucket-level IAM policies match `Resource` and `NotResource` against the bucket
 name. SSE-KMS upload conditions compare the key name used for encryption.
-[Changelog](CHANGELOG.md) · [GitHub releases](https://github.com/pgsty/silo-pkg/releases)
+[Changelog](CHANGELOG.md) · [3.17.6 release notes](https://silo.pgsty.com/release/pkg/3.17.6/) · [GitHub releases](https://github.com/pgsty/silo-pkg/releases)
 
 SILO Server, Console and mcli adopt this source-only Go module in their own
 releases. [Component version matrix](https://silo.pgsty.com/compatibility/versions/)

@@ -8,7 +8,7 @@ Pigsty 维护的 [minio/pkg](https://github.com/minio/pkg) 分支，为 SILO Ser
 
 **v3.17.6** 要求 **Go 1.27.5**。策略引擎按目标密钥评估 KMS 密钥创建和状态查询权限，在显式动作与 `NotAction` 语句中隔离 S3、S3 Tables 与 KMS 资源命名空间，并在写入时拒绝有歧义的无前缀通配符资源、对已存同类资源保守求值。无键检查也能识别覆盖所有非空键名的通配模式。接入本版本的服务端需传入实际选用的密钥。升级前请核对这些操作的授权，使用与目标密钥匹配的 KMS 资源，例如 `arn:minio:kms:::team-a`。
 
-桶级 IAM 策略按桶名匹配 `Resource` 和 `NotResource`。SSE-KMS 上传条件按加密实际使用的密钥名比较。[变更记录](CHANGELOG.md) · [GitHub Releases](https://github.com/pgsty/silo-pkg/releases)
+桶级 IAM 策略按桶名匹配 `Resource` 和 `NotResource`。SSE-KMS 上传条件按加密实际使用的密钥名比较。[变更记录](CHANGELOG.md) · [3.17.6 发布说明](https://silo.pgsty.com/zh/release/pkg/3.17.6/) · [GitHub Releases](https://github.com/pgsty/silo-pkg/releases)
 
 本 Go 模块仅发布源码。SILO Server、Console 与 mcli 在各自的发行版中引入新版本。[组件版本矩阵](https://silo.pgsty.com/zh/compatibility/versions/)
 
